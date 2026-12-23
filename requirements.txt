@@ -1,0 +1,5 @@
+torch==2.8.0
+numpy==2.0.2
+pandas==2.3.3
+nvidia-cuda-runtime-cu12==12.8.90; platform_system == "Linux" and platform_machine == "x86_64"
+nvidia-cudnn-cu12==9.10.2.21; platform_system == "Linux" and platform_machine == "x86_64"
