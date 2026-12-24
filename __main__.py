@@ -19,11 +19,11 @@ def _parser():
         description="Extract CitySim scenarios, train trajectory models, or evaluate a checkpoint.",
         epilog=(
             "Pass a torch.save dictionary with train and valid splits for training or a test "
-            "split for evaluation. Each split contains X_nodes [B,T,N,5] and X_edges [B,T,E,2]. "
-            "The first two node features are x and y. Optional Y_nodes defaults to X_nodes "
-            "and time_mask [B,T] defaults to all valid. A list of unbatched scenes also works. "
-            "Set edges_index [E,2] at the top level for custom directed graphs. "
-            "For coordinates scaled to [0,1], provide xy_min and xy_max as training-set [x,y] pairs."
+            "split for evaluation. Supply unscaled scene-centric X_nodes [B,T,N,7] in "
+            "x, y, vx, vy, ax, ay, heading order. X_edges [B,T,E,4] are derived as "
+            "destination minus source positions and velocities for all directed pairs. "
+            "Optional Y_nodes defaults to X_nodes and time_mask [B,T] defaults to all valid. "
+            "A list of unbatched scenes also works. Use edges_index [E,2] to specify edge order."
         ),
     )
     commands = parser.add_subparsers(dest="action", required=True)
@@ -113,19 +113,19 @@ def _legacy_diffusion_state(state):
     prefix = prefixes[0]
     weights = {}
     for key, value in state.items():
-        if key in ("hint_adapter.weight", "hint_adapter.bias", "znorm.scalar_std"):
+        if key in ("hint_adapter.weight", "hint_adapter.bias"):
             continue
         if key.startswith(prefix):
             key = "diffusion." + key.removeprefix(prefix)
         weights[key] = value
-    weights.setdefault("znorm.fitted", torch.tensor(True))
     return weights
 
 
-def _load(path, data):
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+def _load(checkpoint, data):
     kind = checkpoint.get("model_variant")
     state = checkpoint.get("model_state")
+    if kind in ("diffusion", "vae_dit") and any(k.startswith("znorm.") for k in state):
+        raise ValueError("This checkpoint uses normalized latents. Retrain diffusion with the VAE.")
     if kind == "vae_dit":
         state = _legacy_diffusion_state(state)
         kind = "diffusion"
@@ -152,7 +152,7 @@ def _load(path, data):
     return model
 
 
-def _train(args, data):
+def _train(args, data, checkpoint):
     if args.action == "train-vae":
         options = {}
         if args.num_latent_tokens is not None:
@@ -161,7 +161,7 @@ def _train(args, data):
         model, fit = vae, train_vae
         metadata = {"model_variant": "vae"}
     else:
-        vae = _load(args.vae, data)
+        vae = _load(checkpoint, data)
         if not isinstance(vae, GraphVAE):
             raise ValueError("--vae must point to a VAE checkpoint.")
         model = TrajectoryGenModel(
@@ -186,6 +186,7 @@ def _train(args, data):
                     "L": vae.num_latent_tokens,
                     "d_s": vae.z_dim,
                     "edges_index": data.edges_index,
+                    "normalization": data.normalization,
                     "num_nodes": data.num_nodes,
                     "training_seed": args.seed,
                     "batch_size": args.batch_size,
@@ -204,15 +205,13 @@ def _train(args, data):
     )
 
 
-def _evaluate(args, data):
+def _evaluate(args, data, checkpoint):
     from .evaluation import evaluate_diffusion, evaluate_vae, evaluate_vae_prior
 
-    model = _load(args.checkpoint, data).to(args.device)
-    low, high = data.xy_min, data.xy_max
-    if args.unit == "feet":
-        low = [x * 0.3048 for x in (low or [0.0, 0.0])]
-        high = [x * 0.3048 for x in (high or [1.0, 1.0])]
-    options = {"xy_min": low, "xy_max": high, "seed": args.seed}
+    model = _load(checkpoint, data).to(args.device)
+    mean, std = data.normalization["X_nodes"]
+    factor = 0.3048 if args.unit == "feet" else 1.0
+    options = {"xy_mean": mean[:2] * factor, "xy_std": std[:2] * factor, "seed": args.seed}
     loader = data.loaders["test"]
     if isinstance(model, TrajectoryGenModel):
         if args.prior:
@@ -271,11 +270,21 @@ def main():
     torch.use_deterministic_algorithms(True, warn_only=True)
     testing = args.action == "evaluate"
     splits = ("test",) if testing else ("train", "valid")
-    data = load_data(args.data, splits, batch_size=args.batch_size, seed=args.seed)
+    checkpoint = None
+    normalization = None
+    if args.action != "train-vae":
+        path = args.checkpoint if testing else args.vae
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        if "normalization" not in checkpoint:
+            raise ValueError("Retrain the VAE with seven node features and training statistics.")
+        normalization = checkpoint["normalization"]
+    data = load_data(
+        args.data, splits, batch_size=args.batch_size, seed=args.seed, normalization=normalization
+    )
     if testing:
-        _evaluate(args, data)
+        _evaluate(args, data, checkpoint)
     else:
-        _train(args, data)
+        _train(args, data, checkpoint)
 
 
 if __name__ == "__main__":

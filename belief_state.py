@@ -10,8 +10,8 @@ class SimpleBeliefState(nn.Module):
     def __init__(self, edge_index: torch.Tensor, d_b: int = 128, H: int = 64):
         super().__init__()
         self.d_b = d_b
-        self.node_mlp = nn.Sequential(nn.Linear(5, d_b), nn.GELU(), nn.Linear(d_b, d_b))
-        self.edge_mlp = nn.Sequential(nn.Linear(2, d_b), nn.GELU(), nn.Linear(d_b, d_b))
+        self.node_mlp = nn.Sequential(nn.Linear(7, d_b), nn.GELU(), nn.Linear(d_b, d_b))
+        self.edge_mlp = nn.Sequential(nn.Linear(4, d_b), nn.GELU(), nn.Linear(d_b, d_b))
         self.fuse = nn.Sequential(nn.Linear(2 * d_b, d_b), nn.GELU(), nn.Linear(d_b, d_b))
         self.to_mu = nn.Linear(d_b, d_b)
         self.to_logvar = nn.Linear(d_b, d_b)

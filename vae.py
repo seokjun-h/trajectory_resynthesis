@@ -5,6 +5,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .data import complete_graph
+
 
 def masked_mean(x, mask, dims, eps=1e-8):
     if mask is None:
@@ -110,7 +112,7 @@ class GATv2Edge(nn.Module):
         )
 
         if edge_index is None:
-            edge_index = [(0, 1), (2, 0), (1, 2)]
+            edge_index = complete_graph(3)
         edge_index = torch.as_tensor(edge_index, dtype=torch.long)
         if edge_index.ndim != 2 or edge_index.size(1) != 2:
             raise ValueError("edge_index must have shape [E, 2]")
@@ -127,7 +129,7 @@ class GATv2Edge(nn.Module):
         src, dst = self.edge_index.unbind(dim=1)
         values = nodes[:, :, src]
         features = values + nodes[:, :, dst] + edges
-        logits = self.leaky_relu((features * self.attn_vec).sum(dim=-1))
+        logits = (self.leaky_relu(features) * self.attn_vec).sum(dim=-1)
 
         messages = []
         for node in range(num_nodes):
@@ -294,8 +296,8 @@ class GraphDecoder(nn.Module):
 class GraphVAE(nn.Module):
     def __init__(
         self,
-        node_dim=5,
-        edge_dim=2,
+        node_dim=7,
+        edge_dim=4,
         d_model=128,
         z_dim=64,
         st_blocks_enc=4,

@@ -9,29 +9,6 @@ from .diffusion import LatentDiffusion
 from .vae import GraphVAE
 
 
-class ZNormalizer(nn.Module):
-    def __init__(self, z_dim: int, eps: float = 1e-6):
-        super().__init__()
-        self.register_buffer("mean", torch.zeros(z_dim))
-        self.register_buffer("std", torch.ones(z_dim))
-        self.eps = eps
-        self.register_buffer("fitted", torch.tensor(False))
-
-    def normalize(self, z: torch.Tensor) -> torch.Tensor:
-        return (z - self.mean) / self.std.clamp_min(self.eps)
-
-    def denormalize(self, z: torch.Tensor) -> torch.Tensor:
-        return z * self.std.clamp_min(self.eps) + self.mean
-
-    @torch.no_grad()
-    def set_stats(self, mean: torch.Tensor, std: torch.Tensor):
-        if mean.shape != self.mean.shape or std.shape != self.std.shape:
-            raise ValueError("Expected one mean and standard deviation per latent channel.")
-        self.mean.copy_(mean)
-        self.std.copy_(std)
-        self.fitted.fill_(True)
-
-
 class TrajectoryGenModel(nn.Module):
     def __init__(
         self,
@@ -59,7 +36,6 @@ class TrajectoryGenModel(nn.Module):
 
         self.z_dim = z_dim
         self.vae = vae.requires_grad_(False).eval()
-        self.znorm = ZNormalizer(z_dim)
         self.belief = SimpleBeliefState(
             edge_index=vae.encoder.gat.edge_index, d_b=belief_d_b, H=z_dim
         )
@@ -88,8 +64,8 @@ class TrajectoryGenModel(nn.Module):
 
     @torch.no_grad()
     def encode_to_z(self, X_nodes, X_edges, time_mask=None):
-        mu, _ = self.vae.encoder(X_nodes, X_edges, time_mask=time_mask)
-        return mu
+        mu, logvar = self.vae.encoder(X_nodes, X_edges, time_mask=time_mask)
+        return self.vae.reparameterize(mu, logvar)
 
     @torch.no_grad()
     def decode_from_z(self, z, T: int, N: int, time_mask=None, hint=None):
@@ -108,7 +84,7 @@ class TrajectoryGenModel(nn.Module):
         nodes = batch["X_nodes"]
         edges = batch["X_edges"]
         mask = batch.get("time_mask")
-        z0 = self.znorm.normalize(self.encode_to_z(nodes, edges, mask))
+        z0 = self.encode_to_z(nodes, edges, mask)
         kv_tokens, b_global, aux = self.make_belief_tokens(nodes, edges, mask)
         t = torch.randint(self.diffusion.num_timesteps, (nodes.size(0),), device=nodes.device)
         noise = torch.randn_like(z0)
@@ -126,54 +102,12 @@ class TrajectoryGenModel(nn.Module):
         logs = {
             "loss": loss.detach(),
             "t_mean": t.float().mean(),
-            "znorm_fitted": self.znorm.fitted.to(dtype=nodes.dtype),
             "pred_mode": self.pred_mode,
         }
         return {"loss": loss, "logs": logs, "aux": aux}
 
     def forward_train_step(self, batch):
         return self(batch)
-
-    @torch.no_grad()
-    def fit_z_stats(
-        self,
-        data_loader,
-        device=None,
-        use_mu_only: bool = False,
-        max_batches: Optional[int] = None,
-    ):
-        if device is None:
-            device = self.znorm.mean.device
-        count = 0
-        for index, batch in enumerate(data_loader):
-            nodes = batch["X_nodes"].to(device, non_blocking=True)
-            edges = batch["X_edges"].to(device, non_blocking=True)
-            mask = batch.get("time_mask")
-            if mask is not None:
-                mask = mask.to(device, non_blocking=True)
-            mu, logvar = self.vae.encoder(nodes, edges, time_mask=mask)
-            z = mu if use_mu_only else self.vae.reparameterize(mu, logvar)
-            z = z.reshape(-1, self.z_dim)
-
-            size = z.size(0)
-            batch_mean = z.mean(dim=0)
-            batch_m2 = ((z - batch_mean) ** 2).sum(dim=0)
-            if count == 0:
-                mean = batch_mean
-                m2 = batch_m2
-            else:
-                total = count + size
-                delta = batch_mean - mean
-                mean = mean + delta * (size / total)
-                m2 = m2 + batch_m2 + delta.square() * (count * size / total)
-            count += size
-            if max_batches is not None and index + 1 >= max_batches:
-                break
-
-        if count == 0:
-            raise ValueError("Fitting latent statistics requires a nonempty batch.")
-        variance = (m2 / max(count - 1, 1)).clamp_min(1e-8)
-        self.znorm.set_stats(mean, variance.sqrt())
 
     @torch.no_grad()
     def reverse_latents(self, kv_tokens, b_global, guidance_scale: float = 1.5):
@@ -236,8 +170,6 @@ class TrajectoryGenModel(nn.Module):
             )
             z = self.reverse_latents(kv_tokens, b_global, guidance_scale)
             hint = self.vae.encode_context(X_nodes_ctx, X_edges_ctx, time_mask_ctx)
-            return self.decode_from_z(
-                self.znorm.denormalize(z), out_T, out_N, time_mask=time_mask_ctx, hint=hint
-            )
+            return self.decode_from_z(z, out_T, out_N, time_mask=time_mask_ctx, hint=hint)
         finally:
             self.train(was_training)

@@ -1,13 +1,6 @@
 import math
 
 import torch
-from torch.utils.data import (
-    BatchSampler,
-    DataLoader,
-    IterableDataset,
-    RandomSampler,
-    SequentialSampler,
-)
 
 from .data import to_device
 
@@ -21,25 +14,6 @@ def _optimizer(model, epochs, lr):
     if not parameters:
         raise ValueError("The model is frozen. Enable gradients before training.")
     return torch.optim.AdamW(parameters, lr=lr, weight_decay=1e-4, fused=parameters[0].is_cuda)
-
-
-def _statistics_loader(loader):
-    if not isinstance(loader, DataLoader) or isinstance(loader.dataset, IterableDataset):
-        return loader
-    sampler = loader.sampler
-    if (
-        type(loader.batch_sampler) is not BatchSampler
-        or loader.batch_sampler.sampler is not sampler
-    ):
-        return loader
-    full_pass = type(sampler) is SequentialSampler or (
-        type(sampler) is RandomSampler
-        and not sampler.replacement
-        and len(sampler) == len(loader.dataset)
-    )
-    if not full_pass or loader.batch_sampler.drop_last:
-        return loader
-    return DataLoader(loader.dataset, batch_size=128, collate_fn=loader.collate_fn)
 
 
 def _batch_loss(model, batch, vae_options):
@@ -123,11 +97,6 @@ def train_diffusion(model, train_loader, valid_loader, *, epochs=50, lr=1e-4, on
     model.vae.requires_grad_(False).eval()
     model.vae.zero_grad(set_to_none=True)
     optimizer = _optimizer(model, epochs, lr)
-    model.fit_z_stats(_statistics_loader(train_loader), use_mu_only=False)
-    if not torch.isfinite(model.znorm.mean).all() or not torch.isfinite(model.znorm.std).all():
-        raise FloatingPointError("Nonfinite latent statistics.")
-    if not (model.znorm.std > 0).all():
-        raise FloatingPointError("Latent standard deviations must be positive.")
 
     for epoch in range(1, epochs + 1):
         metrics = _run_epoch(model, train_loader, optimizer=optimizer)
