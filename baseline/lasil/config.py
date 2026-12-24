@@ -1,0 +1,9 @@
+DEFAULT_EPOCHS = 500
+BATCH_SIZE = {"role_fixed": 32, "role_agnostic": 32}
+SCALE_M = 50.0
+LR = 3e-4
+WIDTH = 512
+LATENT_DIM = 8
+RADIUS_M = 20.0
+DROPOUT = 0.1
+NOISE_M = 2.0

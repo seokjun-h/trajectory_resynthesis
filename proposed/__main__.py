@@ -15,7 +15,7 @@ from .vae import GraphVAE
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="python -m trajectory_resynthesis",
+        prog=f"python -m {__package__}",
         description="Extract CitySim scenarios, train trajectory models, or evaluate a checkpoint.",
         epilog=(
             "Pass a torch.save dictionary with train and valid splits for training or a test "

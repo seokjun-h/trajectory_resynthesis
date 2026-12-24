@@ -12,13 +12,36 @@ Trained on an NVIDIA H200 NVL using Python 3.9.25 and PyTorch 2.8.0.
 python -m pip install -r requirements.txt
 ```
 
-## Usage
+## Repository structure
 
-```bash
-python -m trajectory_resynthesis train-vae --data example --output vae.pt
-python -m trajectory_resynthesis train-diffusion --data example --vae vae.pt --output model.pt
-python -m trajectory_resynthesis evaluate --data example --checkpoint model.pt
+```text
+trajectory_resynthesis/
+├── proposed/
+│   ├── README.md
+│   ├── __init__.py
+│   ├── __main__.py
+│   ├── citysim_extraction.py
+│   ├── data.py
+│   ├── vae.py
+│   ├── belief_state.py
+│   ├── diffusion.py
+│   ├── model.py
+│   ├── training.py
+│   └── evaluation.py
+├── baseline/
+│   ├── README.md
+│   ├── run.py
+│   ├── common/
+│   ├── gail/
+│   ├── lasil/
+│   ├── mjtg/
+│   └── trajectron/
+├── README.md
+└── requirements.txt
 ```
+
+- [Proposed model](proposed/README.md) contains the graph VAE, belief-conditioned latent diffusion model, and training and evaluation commands.
+- [Baselines](baseline/README.md) contains four full-episode models and their shared data loading, training, and evaluation code.
 
 ## Dataset
 

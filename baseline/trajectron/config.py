@@ -1,0 +1,9 @@
+DEFAULT_EPOCHS = 100
+BATCH_SIZE = {"role_fixed": 256, "role_agnostic": 256}
+MODES = 25
+POS_SCALE = 30.0
+VEL_SCALE = 15.0
+ACC_SCALE = 4.0
+LR = 1e-3
+DRIFT_WEIGHT = 0.1
+KL_WARMUP = 10.0
