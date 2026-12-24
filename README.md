@@ -15,7 +15,6 @@ python -m pip install -r requirements.txt
 ## Usage
 
 ```bash
-cd ..
 python -m trajectory_resynthesis train-vae --data example --output vae.pt
 python -m trajectory_resynthesis train-diffusion --data example --vae vae.pt --output model.pt
 python -m trajectory_resynthesis evaluate --data example --checkpoint model.pt
